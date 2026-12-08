@@ -47,6 +47,7 @@ DEFINE_HOOK(&daAlink_c::procHookshotSubject, AimControlHookshotSubjectHook);
 DEFINE_HOOK(&daAlink_c::procIronBallSubject, AimControlIronBallSubjectHook);
 DEFINE_HOOK(&daAlink_c::procCopyRodSubject, AimControlCopyRodSubjectHook);
 DEFINE_HOOK(&daArrow_c::arrowShooting, AimControlArrowShootingHook);
+DEFINE_HOOK(&daAlink_c::setBodyAngleToCamera, AimControlBodyAngleHook);
 
 enum class Mode { None, RightStickAim, CameraRelative };
 
@@ -160,112 +161,59 @@ cXyz aim_vector_to_local(daAlink_c* link, cXyz vector) {
     return vector;
 }
 
-// Aim input. Native setBodyAngleToCamera is the only writer of Link's yaw and pitch. It turns Link by
-// 512 * m^2 * (sin, cos) of the stick angle, where m is the stick value, and it also applies gain,
-// sensitivity, inversion, gyro, mouse and touch. This mod supplies input only: a yaw/pitch velocity in
-// those native units (yaw = x, pitch = y, positive pitch is down).
-constexpr f32 kMaxAimStep = 512.0f;
-
-struct AimVelocity {
-    f32 yaw = 0.0f;
-    f32 pitch = 0.0f;
-};
-
 // The fraction of the remaining difference covered each frame. The setting is clamped to at least
 // 50% so the turn finishes while the item is being readied.
 float turn_rate() {
     return std::clamp(static_cast<float>(config_int(g_config.turnPercent, 50)) / 100.0f, 0.5f, 1.0f);
 }
 
-// A host setting by name, read through the same lookup as game.freeCamera. Absent on hosts without the
-// symbol, which reads as false.
-bool host_bool_setting(std::string_view name) {
-#if AIM_CONTROL_HAS_HOST_CONFIG
-    resolve_host_config_symbol();
-    if (s_getConfigVar == nullptr) {
-        return false;
-    }
-    const auto* variable = s_getConfigVar(name);
-    return variable != nullptr &&
-           static_cast<const dusk::config::ConfigVar<bool>*>(variable)->getValue();
-#else
-    (void)name;
-    return false;
-#endif
-}
-
-// The right stick as an aim velocity, in native units. stickAngle uses the native stick convention.
-AimVelocity stick_velocity(f32 value, s16 stickAngle) {
-    const f32 magnitude = kMaxAimStep * value * value;
-    return {magnitude * cM_ssin(stickAngle), magnitude * cM_scos(stickAngle)};
-}
-
-// Camera-relative aim as an aim velocity. Each frame covers a fraction of Link's remaining yaw and
-// pitch difference to the camera's view direction, so the turn slows as it lines up. Native applies
-// the inversion settings to stick input, so they are cancelled here: the camera follow is never inverted.
-AimVelocity camera_velocity(daAlink_c* link) {
-    AimVelocity out;
+// Camera-relative aim. Before the native body-angle step, Link's yaw and pitch ease toward the camera's
+// view direction. The native step then adds the player's input on top: stick, gyro, mouse and touch, with
+// their sensitivity and inversion. The camera follow is not player input, so it is never scaled or inverted.
+void ease_toward_camera(daAlink_c* link) {
     auto* camera = dComIfGp_getCamera(link->field_0x317c);
     if (camera == nullptr) {
-        return out;
+        return;
     }
-
     const cXyz direction = aim_vector_to_local(
         link, *fopCamM_GetCenter_p(camera) - *fopCamM_GetEye_p(camera));
     if (direction.abs() <= 0.001f) {
-        return out;
+        return;
     }
 
     const s16 targetYaw = cM_atan2s(direction.x, direction.z);
     const s16 targetPitch = cM_atan2s(-direction.y, direction.absXZ());
     const float rate = turn_rate();
-    out.yaw = static_cast<float>(static_cast<s16>(targetYaw - link->shape_angle.y)) * rate;
-    out.pitch = static_cast<float>(static_cast<s16>(targetPitch - link->mBodyAngle.x)) * rate;
 
-    if (host_bool_setting("game.invertFirstPersonXAxis")) {
-        out.yaw = -out.yaw;
-    }
-    if (host_bool_setting("game.invertFirstPersonYAxis")) {
-        out.pitch = -out.pitch;
-    }
-    return out;
+    const s16 yawStep = static_cast<s16>(
+        static_cast<float>(static_cast<s16>(targetYaw - link->shape_angle.y)) * rate);
+    link->shape_angle.y = static_cast<s16>(link->shape_angle.y + yawStep);
+    link->field_0x310c = link->shape_angle.y;
+
+    const s16 pitchStep = static_cast<s16>(
+        static_cast<float>(static_cast<s16>(targetPitch - link->mBodyAngle.x)) * rate);
+    link->mBodyAngle.x = static_cast<s16>(link->mBodyAngle.x + pitchStep);
+    link->field_0x310a = link->mBodyAngle.x;
 }
 
-// Runs the native body-angle step with this frame's aim velocity, then restores the stick state.
-// Right-stick aim and camera-relative turning add together, and the sum is capped at one native step.
-BOOL body_angle_for_mode(daAlink_c* link, Mode mode) {
+// The native body-angle step for right-stick aim. The right stick is the stick for this step, and the
+// stick state is restored afterward.
+BOOL body_angle_for_right_stick(daAlink_c* link) {
     const f32 stickValue = link->mStickValue;
     const f32 moveValue = link->mMoveValue;
     const s16 stickAngle = link->mStickAngle;
     const s16 moveAngle = link->mMoveAngle;
 
-    AimVelocity velocity;
-    if (mode == Mode::RightStickAim) {
-        const f32 value = std::clamp(mDoCPd_c::getSubStickValue(PAD_1), 0.0f, 1.0f);
-        if (value > 0.05f) {
-            const s16 subAngle = static_cast<s16>(mDoCPd_c::getSubStickAngle(PAD_1) + 0x8000);
-            velocity = stick_velocity(value, subAngle);
-        }
-    }
-    if (camera_turn_active(link)) {
-        const AimVelocity cameraVelocity = camera_velocity(link);
-        velocity.yaw += cameraVelocity.yaw;
-        velocity.pitch += cameraVelocity.pitch;
-    }
-
-    const f32 length = std::sqrt(velocity.yaw * velocity.yaw + velocity.pitch * velocity.pitch);
-    if (length > 0.5f) {
-        const f32 capped = std::min(length, kMaxAimStep);
-        const f32 scale = capped / length;
-        const s16 angle = cM_atan2s(velocity.yaw * scale, velocity.pitch * scale);
-        link->mStickValue = std::sqrt(capped / kMaxAimStep);
-        link->mMoveValue = link->mStickValue;
-        link->mStickAngle = angle;
-        link->mMoveAngle = static_cast<s16>(
-            angle + dCam_getControledAngleY(dComIfGp_getCamera(link->field_0x317c)));
-    } else {
+    const f32 value = std::clamp(mDoCPd_c::getSubStickValue(PAD_1), 0.0f, 1.0f);
+    if (value <= 0.05f) {
         link->mStickValue = 0.0f;
         link->mMoveValue = 0.0f;
+    } else {
+        link->mStickValue = value;
+        link->mMoveValue = value;
+        link->mStickAngle = static_cast<s16>(mDoCPd_c::getSubStickAngle(PAD_1) + 0x8000);
+        link->mMoveAngle = static_cast<s16>(
+            link->mStickAngle + dCam_getControledAngleY(dComIfGp_getCamera(link->field_0x317c)));
     }
 
     const BOOL result = link->setBodyAngleToCamera();
@@ -360,6 +308,19 @@ void log_mode_change(Mode mode) {
     }
 }
 
+// Runs for every native body-angle step, with or without Aim Movement, so camera-relative aim works alone.
+HookAction before_body_angle(ModContext*, void* args, void*, void*) {
+    auto* link = mods::arg<daAlink_c*>(args, 0);
+    if (!is_aim_subject(link)) {
+        return HOOK_CONTINUE;
+    }
+    log_mode_change(choose_mode(link));
+    if (camera_turn_active(link)) {
+        ease_toward_camera(link);
+    }
+    return HOOK_CONTINUE;
+}
+
 void update_move_animation(daAlink_c* link, u8 waitDirection, bool rightWait, bool ironBall) {
     const f32 morph = -1.0f;
     if (link->checkZeroSpeedF()) {
@@ -395,7 +356,7 @@ BOOL run_aim_frame(daAlink_c* link, Mode mode, u8 waitDirection, bool rightWait,
     link->shape_angle.y = shapeYaw;
 
     update_move_animation(link, waitDirection, rightWait, ironBall);
-    const BOOL aimed = body_angle_for_mode(link, mode);
+    const BOOL aimed = body_angle_for_right_stick(link);
     if (mode == Mode::RightStickAim) {
         normalize_forward_aim_speed(link);
     }
@@ -405,7 +366,7 @@ BOOL run_aim_frame(daAlink_c* link, Mode mode, u8 waitDirection, bool rightWait,
 HookAction replace_bow_subject(ModContext*, void* args, void* retval, void*) {
     auto* link = mods::arg<daAlink_c*>(args, 0);
     const Mode mode = frame_mode(link);
-    if (mode == Mode::None) {
+    if (mode != Mode::RightStickAim) {
         return HOOK_CONTINUE;
     }
     log_mode_change(mode);
@@ -421,7 +382,7 @@ HookAction replace_bow_subject(ModContext*, void* args, void* retval, void*) {
 HookAction replace_boomerang_subject(ModContext*, void* args, void* retval, void*) {
     auto* link = mods::arg<daAlink_c*>(args, 0);
     const Mode mode = frame_mode(link);
-    if (mode == Mode::None) {
+    if (mode != Mode::RightStickAim) {
         return HOOK_CONTINUE;
     }
     log_mode_change(mode);
@@ -449,7 +410,7 @@ HookAction replace_boomerang_subject(ModContext*, void* args, void* retval, void
 HookAction replace_hookshot_subject(ModContext*, void* args, void* retval, void*) {
     auto* link = mods::arg<daAlink_c*>(args, 0);
     const Mode mode = frame_mode(link);
-    if (mode == Mode::None) {
+    if (mode != Mode::RightStickAim) {
         return HOOK_CONTINUE;
     }
     log_mode_change(mode);
@@ -477,7 +438,7 @@ HookAction replace_hookshot_subject(ModContext*, void* args, void* retval, void*
 HookAction replace_iron_ball_subject(ModContext*, void* args, void* retval, void*) {
     auto* link = mods::arg<daAlink_c*>(args, 0);
     const Mode mode = frame_mode(link);
-    if (mode == Mode::None) {
+    if (mode != Mode::RightStickAim) {
         return HOOK_CONTINUE;
     }
     log_mode_change(mode);
@@ -497,7 +458,7 @@ HookAction replace_iron_ball_subject(ModContext*, void* args, void* retval, void
 HookAction replace_copy_rod_subject(ModContext*, void* args, void* retval, void*) {
     auto* link = mods::arg<daAlink_c*>(args, 0);
     const Mode mode = frame_mode(link);
-    if (mode == Mode::None) {
+    if (mode != Mode::RightStickAim) {
         return HOOK_CONTINUE;
     }
     log_mode_change(mode);
@@ -538,6 +499,9 @@ ModResult install_hooks(ModError* error) {
     }
     if (result == MOD_OK) {
         result = mods::hook::add_pre<AimControlCopyRodSubjectHook>(svc_hook, replace_copy_rod_subject, &options);
+    }
+    if (result == MOD_OK) {
+        result = mods::hook::add_pre<AimControlBodyAngleHook>(svc_hook, before_body_angle, &options);
     }
     if (result == MOD_OK) {
         result = mods::hook::add_post<AimControlArrowShootingHook>(svc_hook, after_arrow_shooting, &options);
