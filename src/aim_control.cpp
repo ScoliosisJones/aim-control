@@ -1,22 +1,22 @@
-// Aim Control: how the stick input is routed while Link is in a subject-aiming state
-// (bow, boomerang, hookshot, iron ball, copy rod).
+// Aim Control: how the sticks behave while Link is in a subject-aiming state (bow, boomerang,
+// hookshot, iron ball, copy rod).
 //
-// Both features hook daAlink_c::setBodyAngleToCamera. That function turns Link with the
-// stick values it finds in mStickValue / mMoveValue / mStickAngle while aim input is held.
-// The pre-hook decides how those values should look for this frame, and the post-hook puts
-// the original values back so movement, animation and every other caller see the native
-// left-stick state.
+// The approach follows Dawnlight's update_subject_aim / replace_*_subject. Each native subject proc is
+// replaced for the frame when Aim Control applies. The replacement does what the native proc would do for
+// movement (setSpeedAndAngleAtn, so the left stick walks Link), then runs the body-angle step with the
+// stick values for the chosen mode, and finally restores the native stick values.
 //
-//  * Aim Movement: the right stick is substituted for the stick, so it aims. The left stick
-//    keeps driving movement through the native code.
-//  * Camera-relative aim: only when the host's free camera is on. The stick is zeroed so it
-//    cannot turn Link, and Link's yaw is eased toward the camera's horizontal direction.
+//  * Aim Movement: the right stick is fed to the body-angle step as the stick, so it aims. The left stick
+//    keeps driving movement.
+//  * Camera-relative aim: only when the host's free camera is on. The body-angle step gets zeroed sticks,
+//    and Link's yaw eases toward the camera's horizontal direction. The left stick still moves Link.
 //
-// The approach mirrors Dawnlight's aim_with_c_stick / face_camera_view_yaw.
+// Gyro aim is a camera feature and is not touched here.
 
 #include "aim_control.hpp"
 #include "service_imports.hpp"
 
+#include "global.h"
 #include "d/actor/d_a_alink.h"
 #include "d/d_camera.h"
 #include "d/d_com_inf_game.h"
@@ -40,26 +40,13 @@ Config g_config;
 
 namespace {
 
-DEFINE_HOOK(&daAlink_c::setBodyAngleToCamera, AimControlBodyAngle);
+DEFINE_HOOK(&daAlink_c::procBowSubject, AimControlBowSubjectHook);
+DEFINE_HOOK(&daAlink_c::procBoomerangSubject, AimControlBoomerangSubjectHook);
+DEFINE_HOOK(&daAlink_c::procHookshotSubject, AimControlHookshotSubjectHook);
+DEFINE_HOOK(&daAlink_c::procIronBallSubject, AimControlIronBallSubjectHook);
+DEFINE_HOOK(&daAlink_c::procCopyRodSubject, AimControlCopyRodSubjectHook);
 
 enum class Mode { None, RightStickAim, CameraRelative };
-
-// Saved stick state for one setBodyAngleToCamera call. The pre-hook pushes an entry on every
-// call, active or not, so the post-hook always pops a matching entry, including for nested calls.
-struct SavedSticks {
-    daAlink_c* link = nullptr;
-    float stickValue = 0.0f;
-    float moveValue = 0.0f;
-    s16 stickAngle = 0;
-    s16 moveAngle = 0;
-    bool active = false;
-};
-// Fixed-size stack. Nesting is one or two deep in practice; deeper pushes are tracked but not
-// saved, and their post-hooks skip the restore. std::vector is avoided because MSVC's debug
-// iterator internals fail to compile in this translation unit.
-constexpr int kMaxSavedDepth = 8;
-thread_local SavedSticks s_saved[kMaxSavedDepth];
-thread_local int s_savedDepth = 0;
 
 #if AIM_CONTROL_HAS_HOST_CONFIG
 using GetConfigVarFn = dusk::config::ConfigVarBase* (*)(std::string_view);
@@ -152,6 +139,11 @@ Mode choose_mode(const daAlink_c* link) {
     return Mode::None;
 }
 
+// The mode for this frame, or None when the native proc should run unchanged.
+Mode frame_mode(const daAlink_c* link) {
+    return is_aim_subject(link) ? choose_mode(link) : Mode::None;
+}
+
 // Same aim-space conversion Dawnlight uses: native subject angles are relative to the
 // magnetic boots surface, not world up.
 cXyz aim_vector_to_local(daAlink_c* link, cXyz vector) {
@@ -159,21 +151,6 @@ cXyz aim_vector_to_local(daAlink_c* link, cXyz vector) {
         mDoMtx_multVecSR(link->getMagneBootsInvMtx(), &vector, &vector);
     }
     return vector;
-}
-
-void aim_with_right_stick(daAlink_c* link) {
-    const float value = std::clamp(mDoCPd_c::getSubStickValue(PAD_1), 0.0f, 1.0f);
-    if (value <= 0.05f) {
-        link->mStickValue = 0.0f;
-        link->mMoveValue = 0.0f;
-        return;
-    }
-
-    link->mStickValue = value;
-    link->mMoveValue = value;
-    link->mStickAngle = static_cast<s16>(mDoCPd_c::getSubStickAngle(PAD_1) + 0x8000);
-    link->mMoveAngle = static_cast<s16>(
-        link->mStickAngle + dCam_getControledAngleY(dComIfGp_getCamera(link->field_0x317c)));
 }
 
 // Eases Link's yaw toward the camera's horizontal view direction. The step is a fraction of
@@ -200,6 +177,24 @@ void turn_toward_camera(daAlink_c* link) {
     link->field_0x310c = link->shape_angle.y;  // face_camera_view_yaw keeps this in step too
 }
 
+// Dawnlight's keep-the-aim-speed helper: while holding forward aim, don't let the speed drop below
+// the stick's target speed.
+void normalize_forward_aim_speed(daAlink_c* link) {
+    if (link->mTargetedActor != nullptr || !link->checkInputOnR()) {
+        return;
+    }
+
+    const s16 moveDelta = link->mMoveAngle - link->shape_angle.y;
+    if (cM_scos(moveDelta) < 0.99f || std::fabs(cM_ssin(moveDelta)) > 0.02f) {
+        return;
+    }
+
+    const f32 targetSpeed = link->mMaxSpeed * link->mStickValue * link->mStickValue;
+    if (link->mNormalSpeed >= 0.0f && link->mNormalSpeed < targetSpeed) {
+        link->mNormalSpeed = targetSpeed;
+    }
+}
+
 // Logs only when the active mode changes, so the log shows which path ran without per-frame spam.
 Mode s_loggedMode = Mode::None;
 
@@ -221,74 +216,219 @@ void log_mode_change(Mode mode) {
     }
 }
 
-HookAction before_body_angle(ModContext*, void* args, void*, void*) {
-    if (s_savedDepth < kMaxSavedDepth) {
-        s_saved[s_savedDepth] = SavedSticks{};
-    }
-    ++s_savedDepth;
-    auto* link = mods::arg<daAlink_c*>(args, 0);
-    if (!is_aim_subject(link)) {
-        return HOOK_CONTINUE;
-    }
+// The native body-angle step, run with this frame's stick values for the mode, then restored.
+// Right-stick aim feeds the right stick in as the stick. Camera-relative aim zeroes the stick so
+// only the camera sets facing.
+BOOL body_angle_for_mode(daAlink_c* link, Mode mode) {
+    const f32 stickValue = link->mStickValue;
+    const f32 moveValue = link->mMoveValue;
+    const s16 stickAngle = link->mStickAngle;
+    const s16 moveAngle = link->mMoveAngle;
 
-    const Mode mode = choose_mode(link);
-    log_mode_change(mode);
-    if (mode == Mode::None) {
-        return HOOK_CONTINUE;
-    }
-
-    if (s_savedDepth <= kMaxSavedDepth) {
-        s_saved[s_savedDepth - 1] = {link, link->mStickValue, link->mMoveValue, link->mStickAngle,
-                                     link->mMoveAngle, true};
-    }
     if (mode == Mode::RightStickAim) {
-        aim_with_right_stick(link);
+        const f32 value = std::clamp(mDoCPd_c::getSubStickValue(PAD_1), 0.0f, 1.0f);
+        if (value <= 0.05f) {
+            link->mStickValue = 0.0f;
+            link->mMoveValue = 0.0f;
+        } else {
+            link->mStickValue = value;
+            link->mMoveValue = value;
+            link->mStickAngle = static_cast<s16>(mDoCPd_c::getSubStickAngle(PAD_1) + 0x8000);
+            link->mMoveAngle = static_cast<s16>(
+                link->mStickAngle + dCam_getControledAngleY(dComIfGp_getCamera(link->field_0x317c)));
+        }
     } else {
-        // Zero the stick so the native body-angle step adds no turn. Only the camera sets facing.
         link->mStickValue = 0.0f;
         link->mMoveValue = 0.0f;
         turn_toward_camera(link);
     }
-    return HOOK_CONTINUE;
+
+    const BOOL result = link->setBodyAngleToCamera();
+    link->mStickValue = stickValue;
+    link->mMoveValue = moveValue;
+    link->mStickAngle = stickAngle;
+    link->mMoveAngle = moveAngle;
+    return result;
 }
 
-void after_body_angle(ModContext*, void*, void*, void*) {
-    if (s_savedDepth == 0) {
-        return;
-    }
-    --s_savedDepth;
-    if (s_savedDepth >= kMaxSavedDepth) {
-        return;  // overflowed push; nothing was saved for it
+void update_move_animation(daAlink_c* link, u8 waitDirection, bool rightWait, bool ironBall) {
+    const f32 morph = -1.0f;
+    if (link->checkZeroSpeedF()) {
+        link->onModeFlg(1);
+        if (link->field_0x2f98 != waitDirection) {
+            link->field_0x2f98 = waitDirection;
+        }
+        if (rightWait) {
+            link->current.angle.y = link->shape_angle.y - 0x4000;
+        }
+    } else {
+        link->offModeFlg(1);
     }
 
-    const SavedSticks saved = s_saved[s_savedDepth];
-    if (!saved.active || saved.link == nullptr) {
-        return;
+    if (ironBall && link->checkModeFlg(1)) {
+        link->setIronBallBaseAnime();
+    } else {
+        link->setBlendAtnMoveAnime(morph);
+    }
+}
+
+// One aiming frame: movement from the left stick, then the body-angle step for the mode.
+// Returns whether the body-angle step reports the aim as active.
+BOOL run_aim_frame(daAlink_c* link, Mode mode, u8 waitDirection, bool rightWait, bool ironBall) {
+    if (ironBall && link->checkIronBallPreSwingAnime()) {
+        link->mNormalSpeed = 0.0f;
     }
 
-    saved.link->mStickValue = saved.stickValue;
-    saved.link->mMoveValue = saved.moveValue;
-    saved.link->mStickAngle = saved.stickAngle;
-    saved.link->mMoveAngle = saved.moveAngle;
+    // setSpeedAndAngleAtn turns the body toward the move direction. Put the facing back, so Link
+    // keeps facing the aim while it moves.
+    const s16 shapeYaw = link->shape_angle.y;
+    link->setSpeedAndAngleAtn();
+    link->shape_angle.y = shapeYaw;
+
+    update_move_animation(link, waitDirection, rightWait, ironBall);
+    const BOOL aimed = body_angle_for_mode(link, mode);
+    if (mode == Mode::RightStickAim) {
+        normalize_forward_aim_speed(link);
+    }
+    return aimed;
+}
+
+HookAction replace_bow_subject(ModContext*, void* args, void* retval, void*) {
+    auto* link = mods::arg<daAlink_c*>(args, 0);
+    const Mode mode = frame_mode(link);
+    if (mode == Mode::None) {
+        return HOOK_CONTINUE;
+    }
+    log_mode_change(mode);
+
+    link->setDoStatus(BUTTON_STATUS_BACK);
+    if (!link->checkNextAction(0) && run_aim_frame(link, mode, 3, true, false)) {
+        link->setBowSight();
+    }
+    *static_cast<int*>(retval) = 1;
+    return HOOK_SKIP_ORIGINAL;
+}
+
+HookAction replace_boomerang_subject(ModContext*, void* args, void* retval, void*) {
+    auto* link = mods::arg<daAlink_c*>(args, 0);
+    const Mode mode = frame_mode(link);
+    if (mode == Mode::None) {
+        return HOOK_CONTINUE;
+    }
+    log_mode_change(mode);
+
+    if (!link->checkItemActorPointer()) {
+        *static_cast<int*>(retval) = 1;
+        return HOOK_SKIP_ORIGINAL;
+    }
+    if (link->checkBoomerangReadyAnime()) {
+        link->setDoStatus(BUTTON_STATUS_BACK);
+    }
+    link->setShapeAngleToAtnActor(0);
+
+    if (!link->checkNextAction(0)) {
+        if (run_aim_frame(link, mode, 3, false, false)) {
+            link->setBoomerangSight();
+        }
+    } else {
+        link->mSight.offDrawFlg();
+    }
+    *static_cast<int*>(retval) = 1;
+    return HOOK_SKIP_ORIGINAL;
+}
+
+HookAction replace_hookshot_subject(ModContext*, void* args, void* retval, void*) {
+    auto* link = mods::arg<daAlink_c*>(args, 0);
+    const Mode mode = frame_mode(link);
+    if (mode == Mode::None) {
+        return HOOK_CONTINUE;
+    }
+    log_mode_change(mode);
+
+    if (link->checkHookshotWait()) {
+        link->setDoStatus(BUTTON_STATUS_BACK);
+    }
+    link->setShapeAngleToAtnActor(0);
+    link->mSight.offDrawFlg();
+
+    if (!link->checkNextAction(0)) {
+        if (link->checkHookshotWait()) {
+            if (run_aim_frame(link, mode, 2, false, false)) {
+                link->setHookshotSight();
+            }
+            dComIfGp_clearPlayerStatus0(0, 0x40000);
+        } else {
+            dComIfGp_setPlayerStatus0(0, 0x40000);
+        }
+    }
+    *static_cast<int*>(retval) = 1;
+    return HOOK_SKIP_ORIGINAL;
+}
+
+HookAction replace_iron_ball_subject(ModContext*, void* args, void* retval, void*) {
+    auto* link = mods::arg<daAlink_c*>(args, 0);
+    const Mode mode = frame_mode(link);
+    if (mode == Mode::None) {
+        return HOOK_CONTINUE;
+    }
+    log_mode_change(mode);
+
+    if (link->checkIronBallAnime()) {
+        link->setDoStatus(BUTTON_STATUS_BACK);
+    }
+    link->setShapeAngleToAtnActor(0);
+
+    if (!link->checkNextAction(0) && link->itemButton() && link->mItemVar0.field_0x3018 == 2) {
+        run_aim_frame(link, mode, 2, false, true);
+    }
+    *static_cast<int*>(retval) = 1;
+    return HOOK_SKIP_ORIGINAL;
+}
+
+HookAction replace_copy_rod_subject(ModContext*, void* args, void* retval, void*) {
+    auto* link = mods::arg<daAlink_c*>(args, 0);
+    const Mode mode = frame_mode(link);
+    if (mode == Mode::None) {
+        return HOOK_CONTINUE;
+    }
+    log_mode_change(mode);
+
+    if (!link->checkItemActorPointer()) {
+        *static_cast<int*>(retval) = 1;
+        return HOOK_SKIP_ORIGINAL;
+    }
+    if (link->checkCopyRodReadyAnime()) {
+        link->setDoStatus(BUTTON_STATUS_BACK);
+    }
+    link->setShapeAngleToAtnActor(0);
+
+    if (!link->checkNextAction(0)) {
+        if (run_aim_frame(link, mode, 3, false, false)) {
+            link->setCopyRodSight();
+        }
+    } else {
+        link->mSight.offDrawFlg();
+    }
+    *static_cast<int*>(retval) = 1;
+    return HOOK_SKIP_ORIGINAL;
 }
 
 }  // namespace
 
 ModResult install_hooks(ModError* error) {
-    // Higher priority runs first, for pre- and post-hooks alike. Twilit Essentials' aim movement
-    // hooks this function at -1200, and it also swaps the sticks. Aim Control must sit inside that
-    // hook: its pre-hook runs after theirs, so its zeroed/swapped sticks win, and its post-hook
-    // runs before theirs, so it restores the values it saved first. The same priority on both
-    // sides would nest the pair wrongly and leave swapped sticks behind.
-    HookOptions preOptions = HOOK_OPTIONS_INIT;
-    preOptions.priority = -2000;
-    HookOptions postOptions = HOOK_OPTIONS_INIT;
-    postOptions.priority = 2000;
-
-    ModResult result =
-        mods::hook::add_pre<AimControlBodyAngle>(svc_hook, before_body_angle, &preOptions);
+    HookOptions options = HOOK_OPTIONS_INIT;
+    ModResult result = mods::hook::add_pre<AimControlBowSubjectHook>(svc_hook, replace_bow_subject, &options);
     if (result == MOD_OK) {
-        result = mods::hook::add_post<AimControlBodyAngle>(svc_hook, after_body_angle, &postOptions);
+        result = mods::hook::add_pre<AimControlBoomerangSubjectHook>(svc_hook, replace_boomerang_subject, &options);
+    }
+    if (result == MOD_OK) {
+        result = mods::hook::add_pre<AimControlHookshotSubjectHook>(svc_hook, replace_hookshot_subject, &options);
+    }
+    if (result == MOD_OK) {
+        result = mods::hook::add_pre<AimControlIronBallSubjectHook>(svc_hook, replace_iron_ball_subject, &options);
+    }
+    if (result == MOD_OK) {
+        result = mods::hook::add_pre<AimControlCopyRodSubjectHook>(svc_hook, replace_copy_rod_subject, &options);
     }
     if (result != MOD_OK) {
         return mods::set_error(error, result, "could not install Aim Control hooks");
