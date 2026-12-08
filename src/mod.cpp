@@ -32,7 +32,7 @@ ModResult register_config(ModError* error) {
     ConfigVarDesc turnPercent = CONFIG_VAR_DESC_INIT;
     turnPercent.name = "camera_turn_percent";
     turnPercent.type = CONFIG_VAR_INT;
-    turnPercent.default_int = 25;
+    turnPercent.default_int = 50;
 
     ModResult result = svc_config->register_var(mod_ctx, &aimMovement, &g_config.aimMovement);
     if (result == MOD_OK) {
@@ -78,7 +78,7 @@ ModResult build_panel(ModContext*, UiElementHandle panel, void*, ModError*) {
     turnSpeed.help_rml = "How quickly Link turns toward the camera. Higher is faster.";
     turnSpeed.binding = UI_BINDING_CONFIG_VAR;
     turnSpeed.config_var = g_config.turnPercent;
-    turnSpeed.min = 1;
+    turnSpeed.min = 50;  // below 50% the turn is too slow to finish readying the item before aim starts
     turnSpeed.max = 100;
     turnSpeed.step = 1;
     turnSpeed.suffix = "%";

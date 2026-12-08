@@ -18,6 +18,7 @@
 
 #include "global.h"
 #include "d/actor/d_a_alink.h"
+#include "d/actor/d_a_arrow.h"
 #include "d/d_camera.h"
 #include "d/d_com_inf_game.h"
 #include "f_op/f_op_camera_mng.h"
@@ -45,6 +46,7 @@ DEFINE_HOOK(&daAlink_c::procBoomerangSubject, AimControlBoomerangSubjectHook);
 DEFINE_HOOK(&daAlink_c::procHookshotSubject, AimControlHookshotSubjectHook);
 DEFINE_HOOK(&daAlink_c::procIronBallSubject, AimControlIronBallSubjectHook);
 DEFINE_HOOK(&daAlink_c::procCopyRodSubject, AimControlCopyRodSubjectHook);
+DEFINE_HOOK(&daArrow_c::arrowShooting, AimControlArrowShootingHook);
 
 enum class Mode { None, RightStickAim, CameraRelative };
 
@@ -169,12 +171,58 @@ void turn_toward_camera(daAlink_c* link) {
     }
 
     const s16 target = cM_atan2s(direction.x, direction.z);
-    const float rate = std::clamp(static_cast<float>(config_int(g_config.turnPercent, 25)) / 100.0f,
-                                  0.01f, 1.0f);
+    // The setting is clamped to at least 50% so the turn finishes while the item is being readied.
+    const float rate = std::clamp(static_cast<float>(config_int(g_config.turnPercent, 50)) / 100.0f,
+                                  0.5f, 1.0f);
     const s16 remaining = static_cast<s16>(target - link->shape_angle.y);
     link->shape_angle.y = static_cast<s16>(
         link->shape_angle.y + static_cast<s16>(static_cast<float>(remaining) * rate));
     link->field_0x310c = link->shape_angle.y;  // face_camera_view_yaw keeps this in step too
+}
+
+// Arrows fly to where the camera points, horizontally and vertically. The native launch position
+// is kept as the origin. The direction comes from the camera's center ray, with a line check that
+// stops at walls. Runs after the native shot is set up, as Dawnlight does.
+void after_arrow_shooting(ModContext*, void* args, void*, void*) {
+    auto* arrow = mods::arg<daArrow_c*>(args, 0);
+    auto* link = daAlink_getAlinkActorClass();
+    if (arrow == nullptr || link == nullptr || frame_mode(link) == Mode::None ||
+        (arrow->mArrowType != daArrow_c::ARROW_TYPE_NORMAL &&
+         arrow->mArrowType != daArrow_c::ARROW_TYPE_BOMB))
+    {
+        return;
+    }
+    auto* camera = dComIfGp_getCamera(link->field_0x317c);
+    if (camera == nullptr) {
+        return;
+    }
+
+    const cXyz eye = camera->mCamera.mEye;
+    cXyz forward = camera->mCamera.mCenter - eye;
+    if (forward.abs() <= 0.001f) {
+        return;
+    }
+    forward.normalize();
+
+    cXyz target = eye + forward * 10000.0f;
+    dBgS_ArrowLinChk line;
+    line.Set(&eye, &target, link);
+    if (dComIfG_Bgsp().LineCross(&line)) {
+        target = line.GetCross();
+    }
+
+    const f32 speedMagnitude = arrow->speed.abs();
+    cXyz direction = target - arrow->current.pos;
+    if (speedMagnitude <= 0.001f || direction.abs() <= 0.001f || direction.inprod(forward) <= 0.0f) {
+        return;
+    }
+    direction.normalize();
+
+    arrow->current.angle.x = cM_atan2s(direction.y, direction.absXZ());
+    arrow->current.angle.y = cM_atan2s(direction.x, direction.z);
+    arrow->shape_angle.x = -arrow->current.angle.x;
+    arrow->shape_angle.y = arrow->current.angle.y;
+    arrow->speed = direction * speedMagnitude;
 }
 
 // Dawnlight's keep-the-aim-speed helper: while holding forward aim, don't let the speed drop below
@@ -429,6 +477,9 @@ ModResult install_hooks(ModError* error) {
     }
     if (result == MOD_OK) {
         result = mods::hook::add_pre<AimControlCopyRodSubjectHook>(svc_hook, replace_copy_rod_subject, &options);
+    }
+    if (result == MOD_OK) {
+        result = mods::hook::add_post<AimControlArrowShootingHook>(svc_hook, after_arrow_shooting, &options);
     }
     if (result != MOD_OK) {
         return mods::set_error(error, result, "could not install Aim Control hooks");
