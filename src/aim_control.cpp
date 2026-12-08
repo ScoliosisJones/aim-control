@@ -190,10 +190,14 @@ void ease_toward_camera(daAlink_c* link) {
     link->shape_angle.y = static_cast<s16>(link->shape_angle.y + yawStep);
     link->field_0x310c = link->shape_angle.y;
 
-    const s16 pitchStep = static_cast<s16>(
-        static_cast<float>(static_cast<s16>(targetPitch - link->mBodyAngle.x)) * rate);
-    link->mBodyAngle.x = static_cast<s16>(link->mBodyAngle.x + pitchStep);
-    link->field_0x310a = link->mBodyAngle.x;
+    // The Iron Ball's pitch is its throw angle, and the subject camera aims from the ball's position. Following
+    // the camera's pitch would feed the ball's sag back into the aim, so the ball keeps its pitch.
+    if (link->mProcID != daAlink_c::PROC_IRON_BALL_SUBJECT) {
+        const s16 pitchStep = static_cast<s16>(
+            static_cast<float>(static_cast<s16>(targetPitch - link->mBodyAngle.x)) * rate);
+        link->mBodyAngle.x = static_cast<s16>(link->mBodyAngle.x + pitchStep);
+        link->field_0x310a = link->mBodyAngle.x;
+    }
 }
 
 // The native body-angle step for right-stick aim. The right stick is the stick for this step, and the

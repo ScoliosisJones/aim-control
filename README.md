@@ -4,7 +4,7 @@
 
 Aim Control is a mod for [Dusklight](https://github.com/TwilitRealm/dusklight) that reworks aiming in Twilight Princess.
 Its goal is a free-aiming feel inspired by the Ocarina of Time remake. It applies to the bow, boomerang, hookshot,
-Iron Boots and copy rod.
+Iron Ball and copy rod.
 
 ## Features
 
@@ -14,7 +14,8 @@ Iron Boots and copy rod.
 | **Camera-Relative Aim** | Off | Needs **Free Camera**. Link's facing and pitch ease toward the camera's view while aiming. Works with or without Aim Movement. |
 | **Camera Turn Speed** | 50% | How fast Link turns toward the camera. Range 50–100%. |
 
-Bow arrows fly along the camera's center, both horizontally and vertically. Gyro, mouse and touch aim keep working with
+Camera-Relative Aim follows the camera's yaw on the Iron Ball, but not its pitch, because the ball's pitch is its throw
+angle. Bow arrows fly along the camera's center, both horizontally and vertically. Gyro, mouse and touch aim keep working with
 their sensitivity and inversion settings.
 
 ## Install
