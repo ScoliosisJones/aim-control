@@ -1,5 +1,5 @@
 // Aim Control: how the sticks behave while Link is in a subject-aiming state (bow, boomerang,
-// hookshot, iron ball, copy rod).
+// hookshot, copy rod). The Iron Ball is left to native handling.
 //
 // The approach follows Dawnlight's update_subject_aim / replace_*_subject. Each native subject proc is
 // replaced for the frame when Aim Control applies. The replacement does what the native proc would do for
@@ -44,7 +44,6 @@ namespace {
 DEFINE_HOOK(&daAlink_c::procBowSubject, AimControlBowSubjectHook);
 DEFINE_HOOK(&daAlink_c::procBoomerangSubject, AimControlBoomerangSubjectHook);
 DEFINE_HOOK(&daAlink_c::procHookshotSubject, AimControlHookshotSubjectHook);
-DEFINE_HOOK(&daAlink_c::procIronBallSubject, AimControlIronBallSubjectHook);
 DEFINE_HOOK(&daAlink_c::procCopyRodSubject, AimControlCopyRodSubjectHook);
 DEFINE_HOOK(&daArrow_c::arrowShooting, AimControlArrowShootingHook);
 DEFINE_HOOK(&daAlink_c::setBodyAngleToCamera, AimControlBodyAngleHook);
@@ -120,7 +119,6 @@ bool is_aim_subject(const daAlink_c* link) {
     case daAlink_c::PROC_BOW_SUBJECT:
     case daAlink_c::PROC_BOOMERANG_SUBJECT:
     case daAlink_c::PROC_HOOKSHOT_SUBJECT:
-    case daAlink_c::PROC_IRON_BALL_SUBJECT:
     case daAlink_c::PROC_COPY_ROD_SUBJECT:
         return true;
     default:
@@ -321,7 +319,7 @@ HookAction before_body_angle(ModContext*, void* args, void*, void*) {
     return HOOK_CONTINUE;
 }
 
-void update_move_animation(daAlink_c* link, u8 waitDirection, bool rightWait, bool ironBall) {
+void update_move_animation(daAlink_c* link, u8 waitDirection, bool rightWait) {
     const f32 morph = -1.0f;
     if (link->checkZeroSpeedF()) {
         link->onModeFlg(1);
@@ -335,19 +333,12 @@ void update_move_animation(daAlink_c* link, u8 waitDirection, bool rightWait, bo
         link->offModeFlg(1);
     }
 
-    if (ironBall && link->checkModeFlg(1)) {
-        link->setIronBallBaseAnime();
-    } else {
-        link->setBlendAtnMoveAnime(morph);
-    }
+    link->setBlendAtnMoveAnime(morph);
 }
 
 // One aiming frame: movement from the left stick, then the body-angle step for the mode.
 // Returns whether the body-angle step reports the aim as active.
-BOOL run_aim_frame(daAlink_c* link, Mode mode, u8 waitDirection, bool rightWait, bool ironBall) {
-    if (ironBall && link->checkIronBallPreSwingAnime()) {
-        link->mNormalSpeed = 0.0f;
-    }
+BOOL run_aim_frame(daAlink_c* link, Mode mode, u8 waitDirection, bool rightWait) {
 
     // setSpeedAndAngleAtn turns the body toward the move direction. Put the facing back, so Link
     // keeps facing the aim while it moves.
@@ -355,7 +346,7 @@ BOOL run_aim_frame(daAlink_c* link, Mode mode, u8 waitDirection, bool rightWait,
     link->setSpeedAndAngleAtn();
     link->shape_angle.y = shapeYaw;
 
-    update_move_animation(link, waitDirection, rightWait, ironBall);
+    update_move_animation(link, waitDirection, rightWait);
     const BOOL aimed = body_angle_for_right_stick(link);
     if (mode == Mode::RightStickAim) {
         normalize_forward_aim_speed(link);
@@ -372,7 +363,7 @@ HookAction replace_bow_subject(ModContext*, void* args, void* retval, void*) {
     log_mode_change(mode);
 
     link->setDoStatus(BUTTON_STATUS_BACK);
-    if (!link->checkNextAction(0) && run_aim_frame(link, mode, 3, true, false)) {
+    if (!link->checkNextAction(0) && run_aim_frame(link, mode, 3, true)) {
         link->setBowSight();
     }
     *static_cast<int*>(retval) = 1;
@@ -397,7 +388,7 @@ HookAction replace_boomerang_subject(ModContext*, void* args, void* retval, void
     link->setShapeAngleToAtnActor(0);
 
     if (!link->checkNextAction(0)) {
-        if (run_aim_frame(link, mode, 3, false, false)) {
+        if (run_aim_frame(link, mode, 3, false)) {
             link->setBoomerangSight();
         }
     } else {
@@ -423,33 +414,13 @@ HookAction replace_hookshot_subject(ModContext*, void* args, void* retval, void*
 
     if (!link->checkNextAction(0)) {
         if (link->checkHookshotWait()) {
-            if (run_aim_frame(link, mode, 2, false, false)) {
+            if (run_aim_frame(link, mode, 2, false)) {
                 link->setHookshotSight();
             }
             dComIfGp_clearPlayerStatus0(0, 0x40000);
         } else {
             dComIfGp_setPlayerStatus0(0, 0x40000);
         }
-    }
-    *static_cast<int*>(retval) = 1;
-    return HOOK_SKIP_ORIGINAL;
-}
-
-HookAction replace_iron_ball_subject(ModContext*, void* args, void* retval, void*) {
-    auto* link = mods::arg<daAlink_c*>(args, 0);
-    const Mode mode = frame_mode(link);
-    if (mode != Mode::RightStickAim) {
-        return HOOK_CONTINUE;
-    }
-    log_mode_change(mode);
-
-    if (link->checkIronBallAnime()) {
-        link->setDoStatus(BUTTON_STATUS_BACK);
-    }
-    link->setShapeAngleToAtnActor(0);
-
-    if (!link->checkNextAction(0) && link->itemButton() && link->mItemVar0.field_0x3018 == 2) {
-        run_aim_frame(link, mode, 2, false, true);
     }
     *static_cast<int*>(retval) = 1;
     return HOOK_SKIP_ORIGINAL;
@@ -473,7 +444,7 @@ HookAction replace_copy_rod_subject(ModContext*, void* args, void* retval, void*
     link->setShapeAngleToAtnActor(0);
 
     if (!link->checkNextAction(0)) {
-        if (run_aim_frame(link, mode, 3, false, false)) {
+        if (run_aim_frame(link, mode, 3, false)) {
             link->setCopyRodSight();
         }
     } else {
@@ -495,7 +466,6 @@ ModResult install_hooks(ModError* error) {
         result = mods::hook::add_pre<AimControlHookshotSubjectHook>(svc_hook, replace_hookshot_subject, &options);
     }
     if (result == MOD_OK) {
-        result = mods::hook::add_pre<AimControlIronBallSubjectHook>(svc_hook, replace_iron_ball_subject, &options);
     }
     if (result == MOD_OK) {
         result = mods::hook::add_pre<AimControlCopyRodSubjectHook>(svc_hook, replace_copy_rod_subject, &options);
