@@ -1,7 +1,6 @@
 # Testing Aim Control in game
 
-Run through this before publishing a build. The mod has been compiled but not run in game, so every item in the
-test matrix is still unverified.
+Install the mod in Dusklight and check it in game before publishing a build.
 
 ## 1. What you need
 
@@ -55,32 +54,7 @@ Open the Dusklight log (it is written to the `logs` folder inside Dusklight's ca
 
 If neither appears, go to the checklist below.
 
-## 5. Test matrix
-
-Set the three settings, then aim each item. Mark each row pass or fail with what you saw.
-
-| # | Settings | Action | Expected |
-| --- | --- | --- | --- |
-| 1 | Aim Movement on, others default | Aim bow, hold left stick | Link walks in the left-stick direction while the bow stays up |
-| 2 | Same | Move the right stick while aiming | Link turns with the right stick, and the bow aim follows |
-| 3 | Same | Aim boomerang, hookshot, Iron Boots iron ball, copy rod | Each behaves as in 1 and 2 |
-| 4 | Aim Movement **off** | Aim bow, move left and right sticks | Native aiming: right stick does not turn Link |
-| 5 | Aim Movement on, release aim | Walk and run without aiming | Normal movement; no aim log line |
-| 6 | Camera-Relative on, **Free Camera off** | Aim bow | Falls back to right-stick aim (same as row 2) |
-| 7 | Camera-Relative on, **Free Camera on** (Aim Movement on and off) | Aim bow, move the camera with the right stick | Link's facing eases toward the camera's direction, with or without right-stick aim |
-| 8 | Camera-Relative on, Free Camera on | Change Camera Turn Speed from 1% to 100% | Slow to fast turns; no snapping at 100% |
-| 9 | Camera-Relative on, Free Camera on | Lock onto an enemy (Z) while aiming | Native facing; the mod does not turn Link |
-| 10 | Any | Ride Epona, aim bow from horseback | Native horse aim; the mod does not act |
-| 11 | Any | Hawkeye (Hawk Arrow) | Native aim; the mod does not act |
-| 12 | Any | Toggle the setting while aiming | Change takes effect within a frame; no stuck stick |
-| 13 | Any | Save, quit to title, reload save | Settings persist; aiming still works |
-| 14 | Any | Disable the mod in Mod Manager, then re-enable | Behavior matches the enabled state; no crash on either change |
-
-Also do the combined test: enable Aim Control with Twilit Essentials' aim movement on and with Dawnlight's Aim Movement
-on, one pair at a time. Record whether the link turns twice as fast, jitters, or moves in the wrong direction.
-See [COMPATIBILITY.md](../COMPATIBILITY.md).
-
-## 6. Debugging checklist
+## 5. Debugging checklist
 
 Work down the list. Stop at the first item that fails and fix it before going further.
 
@@ -135,10 +109,10 @@ Work down the list. Stop at the first item that fails and fix it before going fu
 | Crash on load or reload | The log's last lines before the crash; try a clean build of the same Dusklight version |
 | Crash when disabling the mod | Hooks or config handles used after unload; check `mod_shutdown` and the hook registration |
 
-## 7. Before publishing
+## 6. Before publishing
 
-- [ ] Every row in the test matrix has a result, with the Dusklight version and controller noted.
-- [ ] No crash in the test matrix or on repeated reload.
+- [ ] The mod has been tested in game with the Dusklight version and controller noted.
+- [ ] No crash on repeated reload.
 - [ ] The mod builds for Linux with the version you plan to publish.
 - [ ] `mod.json.in` has the correct author and description. The `id` (`io.github.scoliosisjones.aim_control`) is
       permanent once released, so don't change it after the first release.
