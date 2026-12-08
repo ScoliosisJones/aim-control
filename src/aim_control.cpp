@@ -160,6 +160,27 @@ cXyz aim_vector_to_local(daAlink_c* link, cXyz vector) {
     return vector;
 }
 
+// The fraction of the remaining difference covered each frame. The setting is clamped to at least
+// 50% so the turn finishes while the item is being readied.
+float turn_rate() {
+    return std::clamp(static_cast<float>(config_int(g_config.turnPercent, 50)) / 100.0f, 0.5f, 1.0f);
+}
+
+// The camera's view direction as a native body pitch. Positive is down, as in mBodyAngle.x.
+bool camera_pitch_target(daAlink_c* link, s16& pitch) {
+    auto* camera = dComIfGp_getCamera(link->field_0x317c);
+    if (camera == nullptr) {
+        return false;
+    }
+    const cXyz direction = aim_vector_to_local(
+        link, *fopCamM_GetCenter_p(camera) - *fopCamM_GetEye_p(camera));
+    if (direction.abs() <= 0.001f) {
+        return false;
+    }
+    pitch = cM_atan2s(-direction.y, direction.absXZ());
+    return true;
+}
+
 // Eases Link's yaw toward the camera's horizontal view direction. The step is a fraction of
 // the remaining difference per frame, so the turn slows as it lines up.
 void turn_toward_camera(daAlink_c* link) {
@@ -177,8 +198,7 @@ void turn_toward_camera(daAlink_c* link) {
 
     const s16 target = cM_atan2s(direction.x, direction.z);
     // The setting is clamped to at least 50% so the turn finishes while the item is being readied.
-    const float rate = std::clamp(static_cast<float>(config_int(g_config.turnPercent, 50)) / 100.0f,
-                                  0.5f, 1.0f);
+    const float rate = turn_rate();
     const s16 remaining = static_cast<s16>(target - link->shape_angle.y);
     link->shape_angle.y = static_cast<s16>(
         link->shape_angle.y + static_cast<s16>(static_cast<float>(remaining) * rate));
@@ -269,20 +289,37 @@ void log_mode_change(Mode mode) {
     }
 }
 
+// Sets Link's body pitch after the native body-angle step. The native step clamps pitch to the item
+// HIO limits, which can flatten the aim to the horizon. Here the vertical stick is integrated as the
+// native step does (512 * value^2 * cos(stick angle)), without those limits. With camera-relative
+// turning on, the pitch also eases toward the camera's view direction. Pitch is clamped to +/-90 degrees.
+void apply_aim_pitch(daAlink_c* link, s16 pitchBefore, f32 stickPitchDelta, bool cameraTurn) {
+    f32 pitch = static_cast<f32>(pitchBefore) + stickPitchDelta;
+    s16 cameraPitch = 0;
+    if (cameraTurn && camera_pitch_target(link, cameraPitch)) {
+        pitch += (static_cast<f32>(cameraPitch) - pitch) * turn_rate();
+    }
+    const s16 clamped = static_cast<s16>(std::clamp(pitch, -16384.0f, 16384.0f));
+    link->mBodyAngle.x = clamped;
+    link->checkBodyAngleX(clamped);
+    link->field_0x310a = clamped;
+}
+
 // The native body-angle step, run with this frame's stick values for the mode, then restored.
-// Right-stick aim feeds the right stick in as the stick. Camera-relative aim zeroes the stick so
-// only the camera sets facing.
+// Right-stick aim feeds the right stick in as the stick. Camera-relative turning eases yaw toward the
+// camera first. Pitch is applied after the native step by apply_aim_pitch.
 BOOL body_angle_for_mode(daAlink_c* link, Mode mode) {
     const f32 stickValue = link->mStickValue;
     const f32 moveValue = link->mMoveValue;
     const s16 stickAngle = link->mStickAngle;
     const s16 moveAngle = link->mMoveAngle;
 
-    // Ease toward the camera first. The right stick, if on, then adds its turn on top.
-    if (camera_turn_active(link)) {
+    const bool cameraTurn = camera_turn_active(link);
+    if (cameraTurn) {
         turn_toward_camera(link);
     }
 
+    f32 stickPitchDelta = 0.0f;
     if (mode == Mode::RightStickAim) {
         const f32 value = std::clamp(mDoCPd_c::getSubStickValue(PAD_1), 0.0f, 1.0f);
         if (value <= 0.05f) {
@@ -294,13 +331,18 @@ BOOL body_angle_for_mode(daAlink_c* link, Mode mode) {
             link->mStickAngle = static_cast<s16>(mDoCPd_c::getSubStickAngle(PAD_1) + 0x8000);
             link->mMoveAngle = static_cast<s16>(
                 link->mStickAngle + dCam_getControledAngleY(dComIfGp_getCamera(link->field_0x317c)));
+            stickPitchDelta = 512.0f * value * value * cM_scos(link->mStickAngle);
         }
     } else {
         link->mStickValue = 0.0f;
         link->mMoveValue = 0.0f;
     }
 
+    const s16 pitchBefore = link->mBodyAngle.x;
     const BOOL result = link->setBodyAngleToCamera();
+    if (result && !link->checkNotItemSinkLimit()) {
+        apply_aim_pitch(link, pitchBefore, stickPitchDelta, cameraTurn);
+    }
     link->mStickValue = stickValue;
     link->mMoveValue = moveValue;
     link->mStickAngle = stickAngle;
