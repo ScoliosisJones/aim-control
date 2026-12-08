@@ -7,7 +7,7 @@ if (NOT DEFINED CMAKE_BUILD_TYPE AND NOT DEFINED ENV{CMAKE_BUILD_TYPE})
     set(CMAKE_BUILD_TYPE "RelWithDebInfo" CACHE STRING "Build type")
 endif ()
 
-project(aim_control VERSION 1.0.0 LANGUAGES CXX)
+project(aim_control VERSION 1.0.1 LANGUAGES CXX)
 
 # The Dusklight version to build against: a release tag (e.g. "v2.0.0") or a commit SHA.
 # Pinned to the same release as the mod-template this project was started from.
@@ -25,9 +25,7 @@ add_mod(aim_control
         FEATURES game
         SOURCES src/mod.cpp src/aim_control.cpp
         MOD_JSON "${CMAKE_CURRENT_BINARY_DIR}/mod.json"
-        RES_DIR res            # mod resources, including icon.png and banner.png
-        OVERLAY_DIR overlay    # game file overlays; remove if unused
-        TEXTURES_DIR textures  # texture replacements; remove if unused
+        RES_DIR res            # icon.png and banner.png for the mod manager
 )
 
 # Game-internal headers. The actor headers (d_a_alink.h and friends) are not in the public mod

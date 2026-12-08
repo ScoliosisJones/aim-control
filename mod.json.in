@@ -3,5 +3,5 @@
   "name": "Aim Control",
   "version": "@PROJECT_VERSION@",
   "author": "ScoliosisJones",
-  "description": "Move with the left stick while aiming, aim with the right stick, and optionally turn Link toward the camera when free camera is on."
+  "description": "Aiming inspired by the Ocarina of Time remake, brought to Twilight Princess. Move with the left stick while aiming, aim with the right stick, and optionally have Link turn toward the camera with Free Camera."
 }
