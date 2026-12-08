@@ -11,12 +11,17 @@ Iron Ball and copy rod.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | **Aim Movement** | On | The left stick moves Link while aiming, and the right stick aims. |
-| **Camera-Relative Aim** | Off | Needs **Free Camera**. Link's facing and pitch ease toward the camera's view while aiming. Works with or without Aim Movement. |
+| **Camera-Relative Aim** | Off | Needs **Free Camera**. Link's facing and pitch ease toward the camera's view while aiming. Works with or without Aim Movement. Applies to the bow, boomerang, hookshot and copy rod. |
 | **Camera Turn Speed** | 50% | How fast Link turns toward the camera. Range 50–100%. |
 
-Camera-Relative Aim follows the camera's yaw on the Iron Ball, but not its pitch, because the ball's pitch is its throw
-angle. Bow arrows fly along the camera's center, both horizontally and vertically. Gyro, mouse and touch aim keep working with
+Bow arrows fly along the camera's center, both horizontally and vertically. Gyro, mouse and touch aim keep working with
 their sensitivity and inversion settings.
+
+## Known limitations
+
+- **Iron Ball:** Camera-Relative Aim is not available for the Iron Ball yet. Its camera aims from the ball's position,
+  not from the camera's view, so the Iron Ball uses Dusklight's native aim. Aim Movement still applies to it. Tracked in
+  [issue #1](https://github.com/ScoliosisJones/aim-control/issues/1).
 
 ## Install
 
