@@ -128,15 +128,16 @@ bool is_aim_subject(const daAlink_c* link) {
 }
 
 Mode choose_mode(const daAlink_c* link) {
-    // Camera-relative aim needs the free camera. Its right stick belongs to the camera, so the
-    // right stick cannot also aim. Lock-on keeps native facing.
+    // With Aim Movement on, the right stick always aims, so it is the only way to aim (gyro aside).
+    if (config_bool(g_config.aimMovement, true)) {
+        return Mode::RightStickAim;
+    }
+    // Camera-relative turning is the fallback when Aim Movement is off. It needs the free camera,
+    // and lock-on keeps native facing.
     if (config_bool(g_config.cameraRelative, false) && host_free_camera_enabled() &&
         link->mTargetedActor == nullptr)
     {
         return Mode::CameraRelative;
-    }
-    if (config_bool(g_config.aimMovement, true)) {
-        return Mode::RightStickAim;
     }
     return Mode::None;
 }
