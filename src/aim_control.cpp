@@ -32,9 +32,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <string>
 #include <string_view>
-#include <vector>
 
 namespace aim_control {
 
@@ -56,7 +54,12 @@ struct SavedSticks {
     s16 moveAngle = 0;
     bool active = false;
 };
-thread_local std::vector<SavedSticks> s_saved;
+// Fixed-size stack. Nesting is one or two deep in practice; deeper pushes are tracked but not
+// saved, and their post-hooks skip the restore. std::vector is avoided because MSVC's debug
+// iterator internals fail to compile in this translation unit.
+constexpr int kMaxSavedDepth = 8;
+thread_local SavedSticks s_saved[kMaxSavedDepth];
+thread_local int s_savedDepth = 0;
 
 #if AIM_CONTROL_HAS_HOST_CONFIG
 using GetConfigVarFn = dusk::config::ConfigVarBase* (*)(std::string_view);
@@ -197,17 +200,6 @@ void turn_toward_camera(daAlink_c* link) {
     link->field_0x310c = link->shape_angle.y;  // face_camera_view_yaw keeps this in step too
 }
 
-const char* mode_name(Mode mode) {
-    switch (mode) {
-    case Mode::RightStickAim:
-        return "right-stick aim";
-    case Mode::CameraRelative:
-        return "camera-relative aim";
-    default:
-        return "native";
-    }
-}
-
 // Logs only when the active mode changes, so the log shows which path ran without per-frame spam.
 Mode s_loggedMode = Mode::None;
 
@@ -216,11 +208,24 @@ void log_mode_change(Mode mode) {
         return;
     }
     s_loggedMode = mode;
-    svc_log->info(mod_ctx, (std::string("Aim Control mode: ") + mode_name(mode)).c_str());
+    switch (mode) {
+    case Mode::RightStickAim:
+        svc_log->info(mod_ctx, "Aim Control mode: right-stick aim");
+        break;
+    case Mode::CameraRelative:
+        svc_log->info(mod_ctx, "Aim Control mode: camera-relative aim");
+        break;
+    default:
+        svc_log->info(mod_ctx, "Aim Control mode: native");
+        break;
+    }
 }
 
 HookAction before_body_angle(ModContext*, void* args, void*, void*) {
-    s_saved.emplace_back();
+    if (s_savedDepth < kMaxSavedDepth) {
+        s_saved[s_savedDepth] = SavedSticks{};
+    }
+    ++s_savedDepth;
     auto* link = mods::arg<daAlink_c*>(args, 0);
     if (!is_aim_subject(link)) {
         return HOOK_CONTINUE;
@@ -232,8 +237,10 @@ HookAction before_body_angle(ModContext*, void* args, void*, void*) {
         return HOOK_CONTINUE;
     }
 
-    s_saved.back() = {link, link->mStickValue, link->mMoveValue, link->mStickAngle,
-                      link->mMoveAngle, true};
+    if (s_savedDepth <= kMaxSavedDepth) {
+        s_saved[s_savedDepth - 1] = {link, link->mStickValue, link->mMoveValue, link->mStickAngle,
+                                     link->mMoveAngle, true};
+    }
     if (mode == Mode::RightStickAim) {
         aim_with_right_stick(link);
     } else {
@@ -246,12 +253,15 @@ HookAction before_body_angle(ModContext*, void* args, void*, void*) {
 }
 
 void after_body_angle(ModContext*, void*, void*, void*) {
-    if (s_saved.empty()) {
+    if (s_savedDepth == 0) {
         return;
     }
+    --s_savedDepth;
+    if (s_savedDepth >= kMaxSavedDepth) {
+        return;  // overflowed push; nothing was saved for it
+    }
 
-    const SavedSticks saved = s_saved.back();
-    s_saved.pop_back();
+    const SavedSticks saved = s_saved[s_savedDepth];
     if (!saved.active || saved.link == nullptr) {
         return;
     }
