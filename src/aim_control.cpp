@@ -160,49 +160,120 @@ cXyz aim_vector_to_local(daAlink_c* link, cXyz vector) {
     return vector;
 }
 
+// Aim input. Native setBodyAngleToCamera is the only writer of Link's yaw and pitch. It turns Link by
+// 512 * m^2 * (sin, cos) of the stick angle, where m is the stick value, and it also applies gain,
+// sensitivity, inversion, gyro, mouse and touch. This mod supplies input only: a yaw/pitch velocity in
+// those native units (yaw = x, pitch = y, positive pitch is down).
+constexpr f32 kMaxAimStep = 512.0f;
+
+struct AimVelocity {
+    f32 yaw = 0.0f;
+    f32 pitch = 0.0f;
+};
+
 // The fraction of the remaining difference covered each frame. The setting is clamped to at least
 // 50% so the turn finishes while the item is being readied.
 float turn_rate() {
     return std::clamp(static_cast<float>(config_int(g_config.turnPercent, 50)) / 100.0f, 0.5f, 1.0f);
 }
 
-// The camera's view direction as a native body pitch. Positive is down, as in mBodyAngle.x.
-bool camera_pitch_target(daAlink_c* link, s16& pitch) {
-    auto* camera = dComIfGp_getCamera(link->field_0x317c);
-    if (camera == nullptr) {
+// A host setting by name, read through the same lookup as game.freeCamera. Absent on hosts without the
+// symbol, which reads as false.
+bool host_bool_setting(std::string_view name) {
+#if AIM_CONTROL_HAS_HOST_CONFIG
+    resolve_host_config_symbol();
+    if (s_getConfigVar == nullptr) {
         return false;
     }
+    const auto* variable = s_getConfigVar(name);
+    return variable != nullptr &&
+           static_cast<const dusk::config::ConfigVar<bool>*>(variable)->getValue();
+#else
+    (void)name;
+    return false;
+#endif
+}
+
+// The right stick as an aim velocity, in native units. stickAngle uses the native stick convention.
+AimVelocity stick_velocity(f32 value, s16 stickAngle) {
+    const f32 magnitude = kMaxAimStep * value * value;
+    return {magnitude * cM_ssin(stickAngle), magnitude * cM_scos(stickAngle)};
+}
+
+// Camera-relative aim as an aim velocity. Each frame covers a fraction of Link's remaining yaw and
+// pitch difference to the camera's view direction, so the turn slows as it lines up. Native applies
+// the inversion settings to stick input, so they are cancelled here: the camera follow is never inverted.
+AimVelocity camera_velocity(daAlink_c* link) {
+    AimVelocity out;
+    auto* camera = dComIfGp_getCamera(link->field_0x317c);
+    if (camera == nullptr) {
+        return out;
+    }
+
     const cXyz direction = aim_vector_to_local(
         link, *fopCamM_GetCenter_p(camera) - *fopCamM_GetEye_p(camera));
     if (direction.abs() <= 0.001f) {
-        return false;
+        return out;
     }
-    pitch = cM_atan2s(-direction.y, direction.absXZ());
-    return true;
+
+    const s16 targetYaw = cM_atan2s(direction.x, direction.z);
+    const s16 targetPitch = cM_atan2s(-direction.y, direction.absXZ());
+    const float rate = turn_rate();
+    out.yaw = static_cast<float>(static_cast<s16>(targetYaw - link->shape_angle.y)) * rate;
+    out.pitch = static_cast<float>(static_cast<s16>(targetPitch - link->mBodyAngle.x)) * rate;
+
+    if (host_bool_setting("game.invertFirstPersonXAxis")) {
+        out.yaw = -out.yaw;
+    }
+    if (host_bool_setting("game.invertFirstPersonYAxis")) {
+        out.pitch = -out.pitch;
+    }
+    return out;
 }
 
-// Eases Link's yaw toward the camera's horizontal view direction. The step is a fraction of
-// the remaining difference per frame, so the turn slows as it lines up.
-void turn_toward_camera(daAlink_c* link) {
-    auto* camera = dComIfGp_getCamera(link->field_0x317c);
-    if (camera == nullptr) {
-        return;
+// Runs the native body-angle step with this frame's aim velocity, then restores the stick state.
+// Right-stick aim and camera-relative turning add together, and the sum is capped at one native step.
+BOOL body_angle_for_mode(daAlink_c* link, Mode mode) {
+    const f32 stickValue = link->mStickValue;
+    const f32 moveValue = link->mMoveValue;
+    const s16 stickAngle = link->mStickAngle;
+    const s16 moveAngle = link->mMoveAngle;
+
+    AimVelocity velocity;
+    if (mode == Mode::RightStickAim) {
+        const f32 value = std::clamp(mDoCPd_c::getSubStickValue(PAD_1), 0.0f, 1.0f);
+        if (value > 0.05f) {
+            const s16 subAngle = static_cast<s16>(mDoCPd_c::getSubStickAngle(PAD_1) + 0x8000);
+            velocity = stick_velocity(value, subAngle);
+        }
+    }
+    if (camera_turn_active(link)) {
+        const AimVelocity cameraVelocity = camera_velocity(link);
+        velocity.yaw += cameraVelocity.yaw;
+        velocity.pitch += cameraVelocity.pitch;
     }
 
-    const cXyz direction = aim_vector_to_local(
-        link, *fopCamM_GetCenter_p(camera) - *fopCamM_GetEye_p(camera));
-    const f32 horizontal = JMAFastSqrt(SQUARE(direction.x) + SQUARE(direction.z));
-    if (horizontal <= 0.001f) {
-        return;
+    const f32 length = std::sqrt(velocity.yaw * velocity.yaw + velocity.pitch * velocity.pitch);
+    if (length > 0.5f) {
+        const f32 capped = std::min(length, kMaxAimStep);
+        const f32 scale = capped / length;
+        const s16 angle = cM_atan2s(velocity.yaw * scale, velocity.pitch * scale);
+        link->mStickValue = std::sqrt(capped / kMaxAimStep);
+        link->mMoveValue = link->mStickValue;
+        link->mStickAngle = angle;
+        link->mMoveAngle = static_cast<s16>(
+            angle + dCam_getControledAngleY(dComIfGp_getCamera(link->field_0x317c)));
+    } else {
+        link->mStickValue = 0.0f;
+        link->mMoveValue = 0.0f;
     }
 
-    const s16 target = cM_atan2s(direction.x, direction.z);
-    // The setting is clamped to at least 50% so the turn finishes while the item is being readied.
-    const float rate = turn_rate();
-    const s16 remaining = static_cast<s16>(target - link->shape_angle.y);
-    link->shape_angle.y = static_cast<s16>(
-        link->shape_angle.y + static_cast<s16>(static_cast<float>(remaining) * rate));
-    link->field_0x310c = link->shape_angle.y;  // face_camera_view_yaw keeps this in step too
+    const BOOL result = link->setBodyAngleToCamera();
+    link->mStickValue = stickValue;
+    link->mMoveValue = moveValue;
+    link->mStickAngle = stickAngle;
+    link->mMoveAngle = moveAngle;
+    return result;
 }
 
 // Arrows fly to where the camera points, horizontally and vertically. The native launch position
@@ -287,67 +358,6 @@ void log_mode_change(Mode mode) {
         svc_log->info(mod_ctx, "Aim Control mode: native");
         break;
     }
-}
-
-// Sets Link's body pitch after the native body-angle step. The native step clamps pitch to the item
-// HIO limits, which can flatten the aim to the horizon. Here the vertical stick is integrated as the
-// native step does (512 * value^2 * cos(stick angle)), without those limits. With camera-relative
-// turning on, the pitch also eases toward the camera's view direction. Pitch is clamped to +/-90 degrees.
-void apply_aim_pitch(daAlink_c* link, s16 pitchBefore, f32 stickPitchDelta, bool cameraTurn) {
-    f32 pitch = static_cast<f32>(pitchBefore) + stickPitchDelta;
-    s16 cameraPitch = 0;
-    if (cameraTurn && camera_pitch_target(link, cameraPitch)) {
-        pitch += (static_cast<f32>(cameraPitch) - pitch) * turn_rate();
-    }
-    const s16 clamped = static_cast<s16>(std::clamp(pitch, -16384.0f, 16384.0f));
-    link->mBodyAngle.x = clamped;
-    link->checkBodyAngleX(clamped);
-    link->field_0x310a = clamped;
-}
-
-// The native body-angle step, run with this frame's stick values for the mode, then restored.
-// Right-stick aim feeds the right stick in as the stick. Camera-relative turning eases yaw toward the
-// camera first. Pitch is applied after the native step by apply_aim_pitch.
-BOOL body_angle_for_mode(daAlink_c* link, Mode mode) {
-    const f32 stickValue = link->mStickValue;
-    const f32 moveValue = link->mMoveValue;
-    const s16 stickAngle = link->mStickAngle;
-    const s16 moveAngle = link->mMoveAngle;
-
-    const bool cameraTurn = camera_turn_active(link);
-    if (cameraTurn) {
-        turn_toward_camera(link);
-    }
-
-    f32 stickPitchDelta = 0.0f;
-    if (mode == Mode::RightStickAim) {
-        const f32 value = std::clamp(mDoCPd_c::getSubStickValue(PAD_1), 0.0f, 1.0f);
-        if (value <= 0.05f) {
-            link->mStickValue = 0.0f;
-            link->mMoveValue = 0.0f;
-        } else {
-            link->mStickValue = value;
-            link->mMoveValue = value;
-            link->mStickAngle = static_cast<s16>(mDoCPd_c::getSubStickAngle(PAD_1) + 0x8000);
-            link->mMoveAngle = static_cast<s16>(
-                link->mStickAngle + dCam_getControledAngleY(dComIfGp_getCamera(link->field_0x317c)));
-            stickPitchDelta = 512.0f * value * value * cM_scos(link->mStickAngle);
-        }
-    } else {
-        link->mStickValue = 0.0f;
-        link->mMoveValue = 0.0f;
-    }
-
-    const s16 pitchBefore = link->mBodyAngle.x;
-    const BOOL result = link->setBodyAngleToCamera();
-    if (result && !link->checkNotItemSinkLimit()) {
-        apply_aim_pitch(link, pitchBefore, stickPitchDelta, cameraTurn);
-    }
-    link->mStickValue = stickValue;
-    link->mMoveValue = moveValue;
-    link->mStickAngle = stickAngle;
-    link->mMoveAngle = moveAngle;
-    return result;
 }
 
 void update_move_animation(daAlink_c* link, u8 waitDirection, bool rightWait, bool ironBall) {
