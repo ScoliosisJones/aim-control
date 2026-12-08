@@ -6,7 +6,7 @@ sticks behave while Link is aiming a bow, boomerang, hookshot, iron ball or copy
 | Setting | Default | What it does |
 | --- | --- | --- |
 | **Aim Movement** | On | The left stick moves Link while aiming. The right stick aims. |
-| **Camera-Relative Aim** | Off | Needs **Free Camera** (Dusklight's `game.freeCamera`). While aiming, Link's facing eases toward the camera's direction. Used only when Aim Movement is off, since the right stick aims whenever Aim Movement is on. |
+| **Camera-Relative Aim** | Off | Needs **Free Camera** (Dusklight's `game.freeCamera`). While aiming, Link's facing eases toward the camera's direction. The right stick still aims when Aim Movement is on. |
 | **Camera Turn Speed** | 25% | How quickly Link turns toward the camera in Camera-Relative Aim. |
 
 Camera-Relative Aim falls back to Aim Movement when Free Camera is off. Every setting appears in the Mods panel

@@ -67,7 +67,7 @@ Set the three settings, then aim each item. Mark each row pass or fail with what
 | 4 | Aim Movement **off** | Aim bow, move left and right sticks | Native aiming: right stick does not turn Link |
 | 5 | Aim Movement on, release aim | Walk and run without aiming | Normal movement; no aim log line |
 | 6 | Camera-Relative on, **Free Camera off** | Aim bow | Falls back to right-stick aim (same as row 2) |
-| 7 | Camera-Relative on, **Aim Movement off**, **Free Camera on** | Aim bow, move the camera with the right stick | Link's facing eases toward the camera's direction |
+| 7 | Camera-Relative on, **Free Camera on** (Aim Movement on and off) | Aim bow, move the camera with the right stick | Link's facing eases toward the camera's direction, with or without right-stick aim |
 | 8 | Camera-Relative on, Free Camera on | Change Camera Turn Speed from 1% to 100% | Slow to fast turns; no snapping at 100% |
 | 9 | Camera-Relative on, Free Camera on | Lock onto an enemy (Z) while aiming | Native facing; the mod does not turn Link |
 | 10 | Any | Ride Epona, aim bow from horseback | Native horse aim; the mod does not act |

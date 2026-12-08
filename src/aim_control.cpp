@@ -127,16 +127,20 @@ bool is_aim_subject(const daAlink_c* link) {
     }
 }
 
+// Camera-relative turning: Link's facing eases toward the camera. It needs the free camera, and
+// lock-on keeps native facing.
+bool camera_turn_active(const daAlink_c* link) {
+    return config_bool(g_config.cameraRelative, false) && host_free_camera_enabled() &&
+           link->mTargetedActor == nullptr;
+}
+
+// Right-stick aim (Aim Movement) and camera-relative turning are independent. The camera turn can run
+// with or without the right stick.
 Mode choose_mode(const daAlink_c* link) {
-    // With Aim Movement on, the right stick always aims, so it is the only way to aim (gyro aside).
     if (config_bool(g_config.aimMovement, true)) {
         return Mode::RightStickAim;
     }
-    // Camera-relative turning is the fallback when Aim Movement is off. It needs the free camera,
-    // and lock-on keeps native facing.
-    if (config_bool(g_config.cameraRelative, false) && host_free_camera_enabled() &&
-        link->mTargetedActor == nullptr)
-    {
+    if (camera_turn_active(link)) {
         return Mode::CameraRelative;
     }
     return Mode::None;
@@ -274,6 +278,11 @@ BOOL body_angle_for_mode(daAlink_c* link, Mode mode) {
     const s16 stickAngle = link->mStickAngle;
     const s16 moveAngle = link->mMoveAngle;
 
+    // Ease toward the camera first. The right stick, if on, then adds its turn on top.
+    if (camera_turn_active(link)) {
+        turn_toward_camera(link);
+    }
+
     if (mode == Mode::RightStickAim) {
         const f32 value = std::clamp(mDoCPd_c::getSubStickValue(PAD_1), 0.0f, 1.0f);
         if (value <= 0.05f) {
@@ -289,7 +298,6 @@ BOOL body_angle_for_mode(daAlink_c* link, Mode mode) {
     } else {
         link->mStickValue = 0.0f;
         link->mMoveValue = 0.0f;
-        turn_toward_camera(link);
     }
 
     const BOOL result = link->setBodyAngleToCamera();

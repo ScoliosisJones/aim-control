@@ -67,7 +67,7 @@ ModResult build_panel(ModContext*, UiElementHandle panel, void*, ModError*) {
     cameraRelative.label = "Camera-Relative Aim";
     cameraRelative.help_rml =
         "Requires Free Camera. While aiming, Link's facing eases toward the camera's direction. "
-        "Only used when Aim Movement is off, because the right stick aims whenever Aim Movement is on.";
+        "Link's facing eases toward the camera while aiming. The right stick still aims when Aim Movement is on.";
     cameraRelative.binding = UI_BINDING_CONFIG_VAR;
     cameraRelative.config_var = g_config.cameraRelative;
     svc_ui->pane_add_control(mod_ctx, panel, &cameraRelative, nullptr);
