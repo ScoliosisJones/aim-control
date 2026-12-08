@@ -3,8 +3,8 @@
 ![Aim Control](res/banner.png)
 
 Aim Control is a mod for [Dusklight](https://github.com/TwilitRealm/dusklight) that reworks aiming in Twilight Princess.
-Its goal is a free-aiming feel inspired by the Ocarina of Time remake. It applies to the bow, boomerang, hookshot
-and copy rod.
+Its goal is a free-aiming feel inspired by the Ocarina of Time remake. It applies to the bow, boomerang, hookshot,
+Iron Boots and copy rod.
 
 ## Features
 

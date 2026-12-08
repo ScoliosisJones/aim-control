@@ -56,7 +56,7 @@ ModResult build_panel(ModContext*, UiElementHandle panel, void*, ModError*) {
     aimMovement.kind = UI_CONTROL_TOGGLE;
     aimMovement.label = "Aim Movement";
     aimMovement.help_rml =
-        "Move with the left stick while aiming a bow, boomerang, hookshot or copy rod. "
+        "Move with the left stick while aiming a bow, boomerang, hookshot, iron ball or copy rod. "
         "The right stick aims.";
     aimMovement.binding = UI_BINDING_CONFIG_VAR;
     aimMovement.config_var = g_config.aimMovement;
