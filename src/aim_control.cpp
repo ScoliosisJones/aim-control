@@ -32,6 +32,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -196,6 +197,28 @@ void turn_toward_camera(daAlink_c* link) {
     link->field_0x310c = link->shape_angle.y;  // face_camera_view_yaw keeps this in step too
 }
 
+const char* mode_name(Mode mode) {
+    switch (mode) {
+    case Mode::RightStickAim:
+        return "right-stick aim";
+    case Mode::CameraRelative:
+        return "camera-relative aim";
+    default:
+        return "native";
+    }
+}
+
+// Logs only when the active mode changes, so the log shows which path ran without per-frame spam.
+Mode s_loggedMode = Mode::None;
+
+void log_mode_change(Mode mode) {
+    if (mode == s_loggedMode || svc_log == nullptr) {
+        return;
+    }
+    s_loggedMode = mode;
+    svc_log->info(mod_ctx, (std::string("Aim Control mode: ") + mode_name(mode)).c_str());
+}
+
 HookAction before_body_angle(ModContext*, void* args, void*, void*) {
     s_saved.emplace_back();
     auto* link = mods::arg<daAlink_c*>(args, 0);
@@ -204,6 +227,7 @@ HookAction before_body_angle(ModContext*, void* args, void*, void*) {
     }
 
     const Mode mode = choose_mode(link);
+    log_mode_change(mode);
     if (mode == Mode::None) {
         return HOOK_CONTINUE;
     }

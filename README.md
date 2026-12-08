@@ -53,6 +53,11 @@ so movement, animation and other callers see the real left-stick state.
 Only native aim subjects are affected. Horseback riding, events and Hawkeye are left alone, as is lock-on for
 Camera-Relative Aim.
 
+## Testing
+
+To install the mod for an in-game test, see [docs/TESTING.md](docs/TESTING.md). It covers the install steps, a
+test matrix, the debugging checklist and the checks to do before publishing.
+
 ## Compatibility
 
 Read [COMPATIBILITY.md](COMPATIBILITY.md) before installing alongside Twilit Essentials or Dawnlight. Two other mods
