@@ -140,7 +140,7 @@ Work down the list. Stop at the first item that fails and fix it before going fu
 - [ ] Every row in the test matrix has a result, with the Dusklight version and controller noted.
 - [ ] No crash in the test matrix or on repeated reload.
 - [ ] The mod builds for Linux with the version you plan to publish.
-- [ ] `mod.json.in` has your real author name and description. The current `id` is `com.example.aim_control`; change
-      it to a reverse-DNS name you own before release.
+- [ ] `mod.json.in` has the correct author and description. The `id` (`io.github.scoliosisjones.aim_control`) is
+      permanent once released, so don't change it after the first release.
 - [ ] `README.md` lists the version tested.
 - [ ] The repo has no build output or Dusklight checkout committed (the `.gitignore` covers `build*/` and `dusklight/`).
