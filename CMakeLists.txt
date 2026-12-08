@@ -36,3 +36,8 @@ add_mod(aim_control
 target_include_directories(aim_control PRIVATE
         "${DUSKLIGHT_DIR}/src"
         "${DUSKLIGHT_DIR}/extern")
+
+# MSVC reports __cplusplus as 199711L unless this is set. The host headers (dolphin/types.h) then
+# define NULL as 0, and the standard library fails to compile (C2440 in <utility>). The game's own
+# build sets this flag too.
+target_compile_options(aim_control PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/Zc:__cplusplus>)
