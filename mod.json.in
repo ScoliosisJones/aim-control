@@ -1,0 +1,7 @@
+{
+  "id": "com.example.aim_control",
+  "name": "Aim Control",
+  "version": "@PROJECT_VERSION@",
+  "author": "You",
+  "description": "Move with the left stick while aiming, aim with the right stick, and optionally turn Link toward the camera when free camera is on."
+}
