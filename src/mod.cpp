@@ -34,12 +34,20 @@ ModResult register_config(ModError* error) {
     turnPercent.type = CONFIG_VAR_INT;
     turnPercent.default_int = 50;
 
+    ConfigVarDesc lockonFollow = CONFIG_VAR_DESC_INIT;
+    lockonFollow.name = "lockon_camera_follow";
+    lockonFollow.type = CONFIG_VAR_BOOL;
+    lockonFollow.default_bool = false;
+
     ModResult result = svc_config->register_var(mod_ctx, &aimMovement, &g_config.aimMovement);
     if (result == MOD_OK) {
         result = svc_config->register_var(mod_ctx, &cameraRelative, &g_config.cameraRelative);
     }
     if (result == MOD_OK) {
         result = svc_config->register_var(mod_ctx, &turnPercent, &g_config.turnPercent);
+    }
+    if (result == MOD_OK) {
+        result = svc_config->register_var(mod_ctx, &lockonFollow, &g_config.lockonFollow);
     }
     if (result != MOD_OK) {
         return mods::set_error(error, result, "could not register Aim Control settings");
@@ -71,6 +79,16 @@ ModResult build_panel(ModContext*, UiElementHandle panel, void*, ModError*) {
     cameraRelative.binding = UI_BINDING_CONFIG_VAR;
     cameraRelative.config_var = g_config.cameraRelative;
     svc_ui->pane_add_control(mod_ctx, panel, &cameraRelative, nullptr);
+
+    UiControlDesc lockonFollow = UI_CONTROL_DESC_INIT;
+    lockonFollow.kind = UI_CONTROL_TOGGLE;
+    lockonFollow.label = "Lock-On Camera Follow";
+    lockonFollow.help_rml =
+        "Requires Free Camera. While z-targeting, the camera turns to keep the target in front of Link. "
+        "The C-stick only switches targets.";
+    lockonFollow.binding = UI_BINDING_CONFIG_VAR;
+    lockonFollow.config_var = g_config.lockonFollow;
+    svc_ui->pane_add_control(mod_ctx, panel, &lockonFollow, nullptr);
 
     UiControlDesc turnSpeed = UI_CONTROL_DESC_INIT;
     turnSpeed.kind = UI_CONTROL_NUMBER;
