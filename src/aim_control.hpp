@@ -11,6 +11,7 @@ struct Config {
     ConfigVarHandle aimMovement = 0;      // bool: left stick moves, right stick aims
     ConfigVarHandle cameraRelative = 0;   // bool: Link turns toward the camera (needs free camera)
     ConfigVarHandle turnPercent = 0;      // int 1..100: how fast Link turns toward the camera
+    ConfigVarHandle lockonFollow = 0;     // bool: camera turns to keep the z-target in view (needs free camera)
 };
 extern Config g_config;
 

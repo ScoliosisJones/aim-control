@@ -48,6 +48,7 @@ DEFINE_HOOK(&daAlink_c::procIronBallSubject, AimControlIronBallSubjectHook);
 DEFINE_HOOK(&daAlink_c::procCopyRodSubject, AimControlCopyRodSubjectHook);
 DEFINE_HOOK(&daArrow_c::arrowShooting, AimControlArrowShootingHook);
 DEFINE_HOOK(&daAlink_c::setBodyAngleToCamera, AimControlBodyAngleHook);
+DEFINE_HOOK(&dCamera_c::lockonCamera, AimControlLockonCameraHook);
 
 enum class Mode { None, RightStickAim, CameraRelative };
 
@@ -224,6 +225,35 @@ BOOL body_angle_for_right_stick(daAlink_c* link) {
     link->mStickAngle = stickAngle;
     link->mMoveAngle = moveAngle;
     return result;
+}
+
+// Lock-on follow. While z-targeting with the free camera on, the camera's yaw eases until the target
+// is in front of Link, like a Dark Souls lock-on. Only the yaw changes; pitch and distance stay with the
+// native lock-on camera. The C-stick is not read here, so it only switches targets.
+void after_lockon_camera(ModContext*, void* args, void*, void*) {
+    constexpr float kFollowRate = 0.15f;  // fraction of the remaining yaw covered each frame
+
+    auto* camera = mods::arg<dCamera_c*>(args, 0);
+    if (camera == nullptr || camera->mpLockonTarget == nullptr || camera->mpPlayerActor == nullptr ||
+        !config_bool(g_config.lockonFollow, false) || !host_free_camera_enabled())
+    {
+        return;
+    }
+
+    const cXyz center = camera->mViewCache.mCenter;
+    const cXyz toTarget = camera->mpLockonTarget->current.pos - center;
+    // Put the camera on the far side of the center from the target. Skip when the target is
+    // directly overhead, since there is no horizontal direction to follow.
+    const cXyz away(-toTarget.x, 0.0f, -toTarget.z);
+    if (std::abs(away.x) + std::abs(away.z) < 1.0f) {
+        return;
+    }
+
+    const s16 wanted = cSGlobe(away).U().Val();
+    const s16 current = camera->mViewCache.mDirection.U().Val();
+    const auto step = static_cast<s16>((wanted - current) * kFollowRate);
+    camera->mViewCache.mDirection.U(cSAngle(static_cast<s16>(current + step)));
+    camera->mViewCache.mEye = center + camera->mViewCache.mDirection.Xyz();
 }
 
 // Arrows fly to where the camera points, horizontally and vertically. The native launch position
@@ -507,6 +537,9 @@ ModResult install_hooks(ModError* error) {
     }
     if (result == MOD_OK) {
         result = mods::hook::add_post<AimControlArrowShootingHook>(svc_hook, after_arrow_shooting, &options);
+    }
+    if (result == MOD_OK) {
+        result = mods::hook::add_post<AimControlLockonCameraHook>(svc_hook, after_lockon_camera, &options);
     }
     if (result != MOD_OK) {
         return mods::set_error(error, result, "could not install Aim Control hooks");
