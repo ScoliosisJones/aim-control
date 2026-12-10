@@ -231,7 +231,9 @@ BOOL body_angle_for_right_stick(daAlink_c* link) {
 // is in front of Link, like a Dark Souls lock-on. Only the yaw changes; pitch and distance stay with the
 // native lock-on camera. The C-stick is not read here, so it only switches targets.
 void after_lockon_camera(ModContext*, void* args, void*, void*) {
-    constexpr float kFollowRate = 0.15f;  // fraction of the remaining yaw covered each frame
+    constexpr float kFollowRate = 0.15f;      // fraction of the remaining yaw covered each frame
+    constexpr float kMinTargetDistance = 150.0f;  // closer than this, the target's direction is unstable
+    constexpr int kMaxFollowStep = 0x4000;    // 90 degrees: larger gaps are left to the native camera
 
     auto* camera = mods::arg<dCamera_c*>(args, 0);
     if (camera == nullptr || camera->mpLockonTarget == nullptr || camera->mpPlayerActor == nullptr ||
@@ -240,18 +242,27 @@ void after_lockon_camera(ModContext*, void* args, void*, void*) {
         return;
     }
 
-    const cXyz center = camera->mViewCache.mCenter;
-    const cXyz toTarget = camera->mpLockonTarget->current.pos - center;
-    // Put the camera on the far side of the center from the target. Skip when the target is
-    // directly overhead, since there is no horizontal direction to follow.
+    // Put the camera behind Link, on the side away from the target, so Link and the target are
+    // framed the way a Dark Souls lock-on frames them. Skip when the target is too close for a stable
+    // direction, which is where deku babas lunge and the camera ping-ponged.
+    const cXyz player = camera->mpPlayerActor->current.pos;
+    const cXyz toTarget = camera->mpLockonTarget->current.pos - player;
     const cXyz away(-toTarget.x, 0.0f, -toTarget.z);
-    if (std::abs(away.x) + std::abs(away.z) < 1.0f) {
+    if (std::sqrt(away.x * away.x + away.z * away.z) < kMinTargetDistance) {
         return;
     }
 
     const s16 wanted = cSGlobe(away).U().Val();
     const s16 current = camera->mViewCache.mDirection.U().Val();
-    const auto step = static_cast<s16>((wanted - current) * kFollowRate);
+    const int gap = static_cast<s16>(wanted - current);
+    // Only correct small gaps. Across the back of the target the shortest path can flip sides, so the
+    // follow stops and the native camera turns Link instead.
+    if (std::abs(gap) >= kMaxFollowStep) {
+        return;
+    }
+
+    const auto step = static_cast<s16>(gap * kFollowRate);
+    const cXyz center = camera->mViewCache.mCenter;
     camera->mViewCache.mDirection.U(cSAngle(static_cast<s16>(current + step)));
     camera->mViewCache.mEye = center + camera->mViewCache.mDirection.Xyz();
 }
