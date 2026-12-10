@@ -231,9 +231,13 @@ BOOL body_angle_for_right_stick(daAlink_c* link) {
 // is in front of Link, like a Dark Souls lock-on. Only the yaw changes; pitch and distance stay with the
 // native lock-on camera. The C-stick is not read here, so it only switches targets.
 void after_lockon_camera(ModContext*, void* args, void*, void*) {
-    constexpr float kFollowRate = 0.15f;      // fraction of the remaining yaw covered each frame
+    constexpr float kFollowRate = 0.15f;          // fraction of the remaining yaw covered each frame
     constexpr float kMinTargetDistance = 150.0f;  // closer than this, the target's direction is unstable
-    constexpr int kMaxFollowStep = 0x4000;    // 90 degrees: larger gaps are left to the native camera
+    // Inside this gap the camera is already behind Link, and the native camera's side choice would be
+    // reversed by pushing further. Stop short so the side stays where the camera already is.
+    constexpr int kDeadzone = 0x0E38;             // about 10 degrees
+    // Beyond this gap the camera is nearly in front of the target, where the shortest turn is ambiguous.
+    constexpr int kMaxFollowStep = 0x6000;        // 135 degrees
 
     auto* camera = mods::arg<dCamera_c*>(args, 0);
     if (camera == nullptr || camera->mpLockonTarget == nullptr || camera->mpPlayerActor == nullptr ||
@@ -255,9 +259,9 @@ void after_lockon_camera(ModContext*, void* args, void*, void*) {
     const s16 wanted = cSGlobe(away).U().Val();
     const s16 current = camera->mViewCache.mDirection.U().Val();
     const int gap = static_cast<s16>(wanted - current);
-    // Only correct small gaps. Across the back of the target the shortest path can flip sides, so the
-    // follow stops and the native camera turns Link instead.
-    if (std::abs(gap) >= kMaxFollowStep) {
+    // Nearly in front of the target, the shortest turn can go either way. Leave those frames to the
+    // native camera. Nearly behind, the camera already has the framing, so do nothing.
+    if (std::abs(gap) >= kMaxFollowStep || std::abs(gap) < kDeadzone) {
         return;
     }
 
