@@ -230,14 +230,14 @@ BOOL body_angle_for_right_stick(daAlink_c* link) {
 // Lock-on follow. While z-targeting with the free camera on, the camera's yaw eases until the target
 // is in front of Link, like a Dark Souls lock-on. Only the yaw changes; pitch and distance stay with the
 // native lock-on camera. The C-stick is not read here, so it only switches targets.
+// 0 below `from`, 1 above `to`, and a smooth S-curve in between, so the follow fades rather than switching.
+float fade(float value, float from, float to) {
+    const float t = std::clamp((value - from) / (to - from), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
 void after_lockon_camera(ModContext*, void* args, void*, void*) {
-    constexpr float kFollowRate = 0.15f;          // fraction of the remaining yaw covered each frame
-    constexpr float kMinTargetDistance = 150.0f;  // closer than this, the target's direction is unstable
-    // Inside this gap the camera is already behind Link, and the native camera's side choice would be
-    // reversed by pushing further. Stop short so the side stays where the camera already is.
-    constexpr int kDeadzone = 0x0E38;             // about 10 degrees
-    // Beyond this gap the camera is nearly in front of the target, where the shortest turn is ambiguous.
-    constexpr int kMaxFollowStep = 0x6000;        // 135 degrees
+    constexpr float kFollowRate = 0.15f;  // fraction of the remaining yaw covered each frame at full strength
 
     auto* camera = mods::arg<dCamera_c*>(args, 0);
     if (camera == nullptr || camera->mpLockonTarget == nullptr || camera->mpPlayerActor == nullptr ||
@@ -247,25 +247,31 @@ void after_lockon_camera(ModContext*, void* args, void*, void*) {
     }
 
     // Put the camera behind Link, on the side away from the target, so Link and the target are
-    // framed the way a Dark Souls lock-on frames them. Skip when the target is too close for a stable
-    // direction, which is where deku babas lunge and the camera ping-ponged.
+    // framed the way a Dark Souls lock-on frames them.
     const cXyz player = camera->mpPlayerActor->current.pos;
     const cXyz toTarget = camera->mpLockonTarget->current.pos - player;
     const cXyz away(-toTarget.x, 0.0f, -toTarget.z);
-    if (std::sqrt(away.x * away.x + away.z * away.z) < kMinTargetDistance) {
+    const float distance = std::sqrt(away.x * away.x + away.z * away.z);
+
+    // Fade the follow out as the target gets close (where its direction is unstable) instead of
+    // switching it off at one distance.
+    const float nearWeight = fade(distance, 120.0f, 180.0f);
+    if (nearWeight <= 0.0f) {
         return;
     }
 
     const s16 wanted = cSGlobe(away).U().Val();
     const s16 current = camera->mViewCache.mDirection.U().Val();
-    const int gap = static_cast<s16>(wanted - current);
-    // Nearly in front of the target, the shortest turn can go either way. Leave those frames to the
-    // native camera. Nearly behind, the camera already has the framing, so do nothing.
-    if (std::abs(gap) >= kMaxFollowStep || std::abs(gap) < kDeadzone) {
+    const float gap = static_cast<float>(static_cast<s16>(wanted - current));
+    // Fade the follow out as the camera nears the front of the target, where the shortest turn is
+    // ambiguous. Near behind, the step shrinks on its own, so the side the camera is on stays put.
+    const float frontWeight = 1.0f - fade(std::abs(gap), 0x5000, 0x6000);
+    const float weight = nearWeight * frontWeight;
+    if (weight <= 0.0f) {
         return;
     }
 
-    const auto step = static_cast<s16>(gap * kFollowRate);
+    const auto step = static_cast<s16>(gap * kFollowRate * weight);
     const cXyz center = camera->mViewCache.mCenter;
     camera->mViewCache.mDirection.U(cSAngle(static_cast<s16>(current + step)));
     camera->mViewCache.mEye = center + camera->mViewCache.mDirection.Xyz();
